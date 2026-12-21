@@ -16,7 +16,10 @@ export default async function smtpView(root) {
   const accounts = await api('/api/smtp');
   root.innerHTML = `<div class="page">
     <div class="page-head"><div><h1>SMTP Servers</h1><p>Credentials are encrypted at rest. Add several servers to rotate bulk traffic.</p></div>
-      <div class="actions"><button class="btn primary" id="add">${icon('plus')} Add server</button></div></div>
+      <div class="actions">
+        <button class="btn" id="import-csv">${icon('upload')} Import CSV</button>
+        <button class="btn primary" id="add">${icon('plus')} Add server</button>
+      </div></div>
     ${accounts.length ? `<div class="card"><div class="list">${accounts.map((a) => `
       <div class="list-item" data-id="${a.id}">
         <div class="ico ${a.enabled ? 'green' : 'gray'}">${icon('server')}</div>
@@ -40,6 +43,7 @@ export default async function smtpView(root) {
   const reload = () => smtpView(root);
   $('#add', root).onclick = () => editDialog(null, reload);
   $('#add2', root)?.addEventListener('click', () => editDialog(null, reload));
+  $('#import-csv', root).onclick = () => importDialog(reload);
   $$('.list-item', root).forEach((row) => {
     const a = accounts.find((x) => x.id === row.dataset.id);
     $('.edit', row).onclick = () => editDialog(a, reload);
@@ -55,6 +59,58 @@ export default async function smtpView(root) {
       busy(btn, false);
       r.ok ? toast(`${a.name}: connection and login OK`, 'success') : toast(`${a.name}: ${r.error}`, 'error', 7000);
     };
+  });
+}
+
+async function importDialog(done) {
+  await modal({
+    title: 'Import SMTP servers from CSV',
+    size: 'lg',
+    body: `<div class="stack">
+      <p class="muted small" style="margin:0">Paste a CSV / TSV (tab-separated) or upload a file. The first row is treated as a header when it contains any of the expected column names. Without a header, columns are assumed in order: <b>host, port, user, password, provider, mode</b>.</p>
+      <div class="note" style="margin:0;padding:10px 14px;border-radius:8px;background:var(--surface2)">
+        <code style="font-size:11px;white-space:pre">host,port,user,password,provider,mode
+smtp.example.com,587,user@example.com,s3cr3t,My Provider,starttls</code>
+      </div>
+      <p class="muted small" style="margin:0">Accepted values for <b>mode</b>: <code>starttls</code>, <code>ssl</code>, <code>none</code>, <code>auto</code>. Duplicate entries (same host + port + user) are skipped.</p>
+      <label class="field"><span>Display name for all imported servers</span>
+        <input class="input" id="imp-name" placeholder="e.g. Acme Mail (leave blank to use the provider column)">
+      </label>
+      <label class="field"><span>Upload CSV file</span>
+        <input type="file" class="input" id="imp-file" accept=".csv,.tsv,.txt">
+      </label>
+      <label class="field"><span>Or paste CSV / TSV text</span>
+        <textarea class="input" id="imp-text" rows="10" placeholder="host,port,user,password,provider,mode&#10;smtp.example.com,587,user@example.com,s3cr3t,MailPro,starttls" style="font-family:var(--font-mono,monospace);font-size:12px"></textarea>
+      </label>
+      <div id="imp-result" style="display:none"></div>
+    </div>`,
+    actions: [
+      { label: 'Cancel' },
+      { label: 'Import servers', kind: 'primary', onClick: async (m, close) => {
+        const file = $('#imp-file', m).files[0];
+        let text = $('#imp-text', m).value.trim();
+        if (file) {
+          text = await file.text();
+        }
+        if (!text) { toast('Paste some CSV text or choose a file', 'error'); return false; }
+        const name = $('#imp-name', m).value.trim();
+        const res = await api('/api/smtp/import', { method: 'POST', body: { text, name } });
+        const resultEl = $('#imp-result', m);
+        resultEl.style.display = '';
+        if (res.errors?.length) {
+          resultEl.innerHTML = `<div class="note orange" style="margin:0">${icon('alert')}<div><b>${res.added} added, ${res.skipped} skipped.</b><ul style="margin:6px 0 0;padding-left:18px">${res.errors.map((e) => `<li>${esc(e)}</li>`).join('')}</ul></div></div>`;
+        } else {
+          resultEl.innerHTML = `<div class="note blue" style="margin:0">${icon('checkCircle')}<div><b>${res.added} server${res.added !== 1 ? 's' : ''} imported successfully.</b></div></div>`;
+        }
+        if (res.added) { close(true); done(); } else return false;
+      } },
+    ],
+    onOpen: (m) => {
+      $('#imp-file', m).addEventListener('change', (e) => {
+        const f = e.target.files[0];
+        if (f) f.text().then((t) => { $('#imp-text', m).value = t; });
+      });
+    },
   });
 }
 

@@ -132,6 +132,81 @@ function smtpErrMsg(err, host) {
   if (/certificate|TLS|SSL/i.test(err.message)) return `TLS error connecting to ${host}: ${err.message}`;
   return err.message;
 }
+// ---------- SMTP bulk import ----------
+app.post('/api/smtp/import', (req, res) => {
+  let text = req.body?.text || '';
+  const uniformName = String(req.body?.name || '').trim();
+  if (!text.trim()) return bad(res, 'No CSV content provided');
+
+  const lines = text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+  if (!lines.length) return bad(res, 'No rows found');
+
+  const delim = lines[0].includes('\t') ? '\t' : ',';
+
+  const parseRow = (line) => {
+    const cols = [];
+    let cur = '', inQ = false;
+    for (let i = 0; i < line.length; i++) {
+      const ch = line[i];
+      if (ch === '"') { inQ = !inQ; continue; }
+      if (ch === delim && !inQ) { cols.push(cur); cur = ''; continue; }
+      cur += ch;
+    }
+    cols.push(cur);
+    return cols.map((c) => c.trim());
+  };
+
+  const headerRow = parseRow(lines[0]).map((h) => h.toLowerCase().replace(/[^a-z0-9]/g, ''));
+  const hasHeader = headerRow.some((h) => ['host', 'port', 'user', 'password', 'provider', 'mode', 'security'].includes(h));
+
+  const colIdx = {
+    host: headerRow.indexOf('host'),
+    port: headerRow.indexOf('port'),
+    user: headerRow.indexOf('user') >= 0 ? headerRow.indexOf('user') : headerRow.indexOf('username'),
+    password: headerRow.indexOf('password') >= 0 ? headerRow.indexOf('password') : headerRow.indexOf('pass'),
+    provider: headerRow.indexOf('provider'),
+    mode: headerRow.indexOf('mode') >= 0 ? headerRow.indexOf('mode') : headerRow.indexOf('security'),
+  };
+
+  const dataLines = hasHeader ? lines.slice(1) : lines;
+
+  const get = (cols, key, fallbackIdx) => {
+    const i = colIdx[key];
+    const val = (i >= 0 ? cols[i] : cols[fallbackIdx]) || '';
+    return val.replace(/^["']|["']$/g, '').trim();
+  };
+
+  const modeMap = { ssl: 'ssl', 'ssl/tls': 'ssl', tls: 'ssl', starttls: 'starttls', none: 'none', plain: 'none', auto: 'auto' };
+
+  let added = 0;
+  const errors = [];
+  for (let i = 0; i < dataLines.length; i++) {
+    const cols = parseRow(dataLines[i]);
+    if (cols.every((c) => !c)) continue;
+
+    const host = get(cols, 'host', 0);
+    if (!host) { errors.push(`Row ${i + 1 + (hasHeader ? 1 : 0)}: host is required`); continue; }
+
+    const port = Number(get(cols, 'port', 1)) || 587;
+    const user = get(cols, 'user', 2);
+    const pass = get(cols, 'password', 3);
+    const provider = get(cols, 'provider', 4);
+    const modeRaw = get(cols, 'mode', 5).toLowerCase().replace(/[^a-z/]/g, '');
+    const security = modeMap[modeRaw] || 'auto';
+
+    const dup = db.smtp.find((s) => s.host === host && s.user === user && s.port === port);
+    if (dup) { errors.push(`Row ${i + 1 + (hasHeader ? 1 : 0)}: ${host}:${port} (${user || 'no auth'}) already exists, skipped`); continue; }
+
+    const displayName = uniformName || provider || host;
+    const a = { id: id('smtp_'), createdAt: new Date().toISOString(), ...smtpFromBody({ host, port, user, security, name: displayName, pass, fromEmail: user, replyTo: user }) };
+    db.smtp.push(a);
+    added++;
+  }
+
+  if (added) save();
+  res.json({ added, skipped: errors.length, errors: errors.slice(0, 20) });
+});
+
 app.post('/api/smtp/test', async (req, res) => {
   // test unsaved values; fall back to the stored password when editing
   const existing = req.body.id ? db.smtp.find((a) => a.id === req.body.id) : {};
