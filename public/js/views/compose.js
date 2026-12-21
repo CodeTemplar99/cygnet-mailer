@@ -73,7 +73,7 @@ export default async function compose(root) {
 
       <div class="side">
         <div class="card"><div class="card-pad">
-          <div class="row"><h4>Delivery</h4><span class="spacer"></span><a href="#/smtp" class="small">Manage</a></div>
+          <div class="row"><h4>Delivery</h4><span class="spacer"></span><a href="#" class="small" id="smtp-select-all">Select all</a><a href="#/smtp" class="small">Manage</a></div>
           <div class="smtp-pick" id="smtp-pick"></div>
           <label class="field" id="strategy-wrap"><span>${icon('rotate')} SMTP rotation</span>
             <select class="input" id="f-strategy">
@@ -170,16 +170,32 @@ export default async function compose(root) {
   // ---------- SMTP picker ----------
   function renderSmtp() {
     const box = $('#smtp-pick', root);
-    if (!smtp.length) { box.innerHTML = '<div class="muted small" style="padding:6px 8px">No SMTP servers yet.</div>'; }
-    else box.innerHTML = smtp.map((s) => `<label class="${s.enabled ? '' : 'muted'}">
+    const btn = $('#smtp-select-all', root);
+    if (!smtp.length) { box.innerHTML = '<div class="muted small" style="padding:6px 8px">No SMTP servers yet.</div>'; if (btn) btn.style.display = 'none'; return; }
+    box.innerHTML = smtp.map((s) => `<label class="${s.enabled ? '' : 'muted'}">
         <input type="checkbox" class="check" value="${s.id}" ${d.smtpIds.includes(s.id) ? 'checked' : ''} ${s.enabled ? '' : 'disabled'}>
         <span>${esc(s.name)}</span>
         <span class="meta">${s.enabled ? `${fmt(s.sentToday)}${s.dailyLimit ? ' / ' + fmt(s.dailyLimit) : ''} today` : 'Disabled'}</span></label>`).join('');
+    const enabledIds = smtp.filter((s) => s.enabled).map((s) => s.id);
+    function syncSelectAll() {
+      if (!btn) return;
+      const allSelected = enabledIds.every((id) => d.smtpIds.includes(id));
+      btn.textContent = allSelected ? 'Deselect all' : 'Select all';
+    }
     $$('input', box).forEach((c) => (c.onchange = () => {
       d.smtpIds = $$('input:checked', box).map((x) => x.value);
-      updateStrategy(); updateFromPlaceholder(); persist();
+      syncSelectAll(); updateStrategy(); updateFromPlaceholder(); persist();
     }));
-    updateStrategy(); updateFromPlaceholder();
+    if (btn) {
+      btn.onclick = (e) => {
+        e.preventDefault();
+        const allSelected = enabledIds.every((id) => d.smtpIds.includes(id));
+        d.smtpIds = allSelected ? [] : [...enabledIds];
+        $$('input', box).forEach((c) => { if (!c.disabled) c.checked = !allSelected; });
+        syncSelectAll(); updateStrategy(); updateFromPlaceholder(); persist();
+      };
+    }
+    syncSelectAll(); updateStrategy(); updateFromPlaceholder();
   }
   const hints = {
     round_robin: 'Each message goes to the next server in turn.',

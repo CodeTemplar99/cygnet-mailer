@@ -3,7 +3,7 @@ import { EventEmitter } from 'node:events';
 import path from 'node:path';
 import fs from 'node:fs';
 import { db, save, id, JOBS_DIR, writeJson, readJson } from './db.js';
-import { Rotator, isRetryable } from './rotation.js';
+import { Rotator, isRetryable, isServerError } from './rotation.js';
 import { buildMessage, sendMail, refreshTransport, clearPdfCache } from './mailer.js';
 
 export const bus = new EventEmitter();
@@ -239,8 +239,11 @@ class JobRunner {
         if (note) this.log('warn', `${account.name}: ${err.message}${rc} — ${note}`);
         r.error = err.message;
         r.tried = [...new Set([...(r.tried || []), accountId])];
-        if (isRetryable(err) && r.attempts <= job.maxRetries) {
-          const base = 2000 * r.attempts;
+        // For server-level errors (blocked IP, auth, rate limit) try every remaining
+        // server before giving up, regardless of maxRetries.
+        const hasUntriedServer = isServerError(err) && r.tried.length < job.smtpIds.length;
+        if (hasUntriedServer || (isRetryable(err) && r.attempts <= job.maxRetries)) {
+          const base = hasUntriedServer ? 500 : 2000 * r.attempts;
           r.notBefore = Date.now() + Math.round(base * (0.8 + Math.random() * 0.4));
           this.queue.push(idx);
           this.log('warn', `Retry ${r.attempts}/${job.maxRetries}: ${err.message}${rc}`, r.email);

@@ -34,7 +34,8 @@ export function isServerError(err) {
   if (!err) return false;
   if (['EAUTH', 'ECONNECTION', 'ETIMEDOUT', 'ESOCKET', 'EDNS', 'ECONNREFUSED', 'ECONNRESET', 'EENVELOPE_SENDER', 'ETLS'].includes(err.code)) return true;
   const rc = Number(err.responseCode);
-  return [421, 450, 451, 452, 454, 530, 535].includes(rc);
+  // 543 = suspected spam / Account(IP) blocked (Chinese servers like QQ, 163)
+  return [421, 450, 451, 452, 454, 530, 535, 543].includes(rc);
 }
 
 /** Temporary error worth retrying (possibly on another server). */
