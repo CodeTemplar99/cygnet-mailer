@@ -207,6 +207,16 @@ app.post('/api/smtp/import', (req, res) => {
   res.json({ added, skipped: errors.length, errors: errors.slice(0, 20) });
 });
 
+app.post('/api/smtp/test-all', async (req, res) => {
+  const ids = (req.body?.ids?.length ? req.body.ids : db.smtp.map((a) => a.id)).filter((id) => db.smtp.some((a) => a.id === id));
+  const results = await Promise.all(ids.map(async (sid) => {
+    const a = db.smtp.find((x) => x.id === sid);
+    if (!a) return { id: sid, ok: false, error: 'Not found' };
+    try { await verifyAccount(a); return { id: sid, name: a.name, ok: true }; }
+    catch (err) { return { id: sid, name: a.name, ok: false, error: smtpErrMsg(err, a.host) }; }
+  }));
+  res.json(results);
+});
 app.post('/api/smtp/test', async (req, res) => {
   // test unsaved values; fall back to the stored password when editing
   const existing = req.body.id ? db.smtp.find((a) => a.id === req.body.id) : {};

@@ -18,6 +18,7 @@ export default async function smtpView(root) {
     <div class="page-head"><div><h1>SMTP Servers</h1><p>Credentials are encrypted at rest. Add several servers to rotate bulk traffic.</p></div>
       <div class="actions">
         <button class="btn" id="import-csv">${icon('upload')} Import CSV</button>
+        ${accounts.length ? `<button class="btn" id="test-all">${icon('bolt')} Test all</button>` : ''}
         <button class="btn primary" id="add">${icon('plus')} Add server</button>
       </div></div>
     ${accounts.length ? `<div class="card"><div class="list">${accounts.map((a) => `
@@ -44,6 +45,7 @@ export default async function smtpView(root) {
   $('#add', root).onclick = () => editDialog(null, reload);
   $('#add2', root)?.addEventListener('click', () => editDialog(null, reload));
   $('#import-csv', root).onclick = () => importDialog(reload);
+  $('#test-all', root)?.addEventListener('click', () => testAllDialog(accounts, reload));
   $$('.list-item', root).forEach((row) => {
     const a = accounts.find((x) => x.id === row.dataset.id);
     $('.edit', row).onclick = () => editDialog(a, reload);
@@ -59,6 +61,62 @@ export default async function smtpView(root) {
       busy(btn, false);
       r.ok ? toast(`${a.name}: connection and login OK`, 'success') : toast(`${a.name}: ${r.error}`, 'error', 7000);
     };
+  });
+}
+
+async function testAllDialog(accounts, done) {
+  const rows = accounts.map((a) => ({ ...a, state: 'pending' }));
+
+  const renderRows = () => rows.map((r) => {
+    const dot = r.state === 'pending' ? `<span class="muted small">—</span>`
+      : r.state === 'running' ? `<span class="muted small">Testing…</span>`
+      : r.state === 'ok' ? `<span style="color:var(--green,#22c55e)" class="small">✓ OK</span>`
+      : `<span style="color:var(--red,#ef4444)" class="small" title="${esc(r.error || '')}">✗ ${esc((r.error || 'Failed').slice(0, 60))}</span>`;
+    return `<div class="list-item" style="padding:10px 0;border-bottom:1px solid var(--border)">
+      <div style="flex:1;min-width:0"><div class="title">${esc(r.name)}</div><div class="sub">${esc(r.host)}:${r.port}</div></div>
+      <div style="min-width:220px;text-align:right">${dot}</div></div>`;
+  }).join('');
+
+  let close;
+  await modal({
+    title: 'Test all SMTP servers',
+    size: 'lg',
+    body: `<div id="test-all-list" style="max-height:460px;overflow-y:auto">${renderRows()}</div>
+      <div id="test-all-footer" style="margin-top:16px"></div>`,
+    actions: [{ label: 'Close', onClick: (_m, c) => { close = c; } }],
+    onOpen: async (m) => {
+      const list = $('#test-all-list', m);
+      const footer = $('#test-all-footer', m);
+
+      await Promise.all(rows.map(async (r) => {
+        r.state = 'running';
+        list.innerHTML = renderRows();
+        try {
+          const res = await api(`/api/smtp/${r.id}/test`, { method: 'POST' });
+          r.state = res.ok ? 'ok' : 'fail';
+          r.error = res.error || '';
+        } catch {
+          r.state = 'fail'; r.error = 'Request failed';
+        }
+        list.innerHTML = renderRows();
+      }));
+
+      const failed = rows.filter((r) => r.state === 'fail');
+      if (failed.length) {
+        footer.innerHTML = `<div class="note orange" style="margin:0;display:flex;align-items:center;gap:12px">
+          ${icon('alert')}
+          <div style="flex:1"><b>${failed.length} server${failed.length > 1 ? 's' : ''} failed.</b> Remove them from the list?</div>
+          <button class="btn sm danger" id="remove-failed">Remove ${failed.length} failed</button>
+        </div>`;
+        $('#remove-failed', m).onclick = async () => {
+          for (const r of failed) await api(`/api/smtp/${r.id}`, { method: 'DELETE' });
+          toast(`Removed ${failed.length} server${failed.length > 1 ? 's' : ''}`, 'success');
+          close?.(); done();
+        };
+      } else {
+        footer.innerHTML = `<div class="note blue" style="margin:0">${icon('checkCircle')}<div>All ${rows.length} servers connected successfully.</div></div>`;
+      }
+    },
   });
 }
 
