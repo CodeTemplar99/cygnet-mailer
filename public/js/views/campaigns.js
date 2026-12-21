@@ -173,7 +173,7 @@ async function detail(root, jobId) {
   }
 
   const logEl = $('#log', root);
-  const logLine = (e) => `<div class="line ${e.level}"><span class="t">${new Date(e.t).toLocaleTimeString([], { hour12: false })}</span><span class="m">${e.email ? `<b>${esc(e.email)}</b> · ` : ''}${esc(e.message)}</span></div>`;
+  const logLine = (e) => `<div class="line ${e.level}"><span class="t">${new Date(e.t).toLocaleTimeString([], { hour12: false })}</span><span class="m">${e.email ? `<span class="muted">#${e.num ?? '?'}</span> <b>${esc(e.email)}</b> · ` : ''}${esc(e.message)}</span></div>`;
   logEl.innerHTML = initial.log.map(logLine).join('') || '<div class="muted small" style="padding:10px 18px">No activity yet.</div>';
   logEl.scrollTop = logEl.scrollHeight;
   function appendLog(e) {

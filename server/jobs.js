@@ -128,8 +128,8 @@ class JobRunner {
     this.rateWindow = [];
   }
 
-  log(level, message, email) {
-    const entry = { t: new Date().toISOString(), level, message, email };
+  log(level, message, email, num) {
+    const entry = { t: new Date().toISOString(), level, message, email, num };
     this.detail.log.push(entry);
     if (this.detail.log.length > 500) this.detail.log.splice(0, this.detail.log.length - 500);
     bus.emit(`job:${this.job.id}`, { type: 'log', entry });
@@ -228,6 +228,7 @@ class JobRunner {
         const info = await sendMail(account, msg);
         r.status = 'sent'; r.messageId = info.messageId; r.error = ''; r.at = new Date().toISOString();
         delete r.notBefore;
+        this.log('info', `Sent via ${account.name}`, r.email, idx + 1);
         this.rotator.success(accountId);
         job.perAccount[accountId] ??= { success: 0, failed: 0 };
         job.perAccount[accountId].success++;
@@ -245,12 +246,12 @@ class JobRunner {
           const base = hasUntriedServer ? 500 : 2000 * r.attempts;
           r.notBefore = Date.now() + Math.round(base * (0.8 + Math.random() * 0.4));
           this.queue.push(idx);
-          this.log('warn', `Retry ${r.attempts}/${job.maxRetries}: ${err.message}${rc}`, r.email);
+          this.log('warn', `Retry ${r.attempts}/${job.maxRetries}: ${err.message}${rc}`, r.email, idx + 1);
         } else {
           r.status = 'failed'; r.at = new Date().toISOString();
           job.perAccount[accountId] ??= { success: 0, failed: 0 };
           job.perAccount[accountId].failed++;
-          this.log('error', `${err.message}${rc}`, r.email);
+          this.log('error', `${err.message}${rc}`, r.email, idx + 1);
         }
       } finally {
         this.inFlight--;
